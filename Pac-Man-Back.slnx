@@ -1,0 +1,7 @@
+<Solution>
+  <Project Path="PacMan.AccesoDatos/PacMan.AccesoDatos.csproj" />
+  <Project Path="PacMan.API/PacMan.API.csproj" />
+  <Project Path="PacMan.Dominio/PacMan.Dominio.csproj" />
+  <Project Path="PacMan.LogicaNegocio/PacMan.LogicaNegocio.csproj" />
+  <Project Path="PacMan.Utilitarios/PacMan.Utilitarios.csproj" />
+</Solution>
