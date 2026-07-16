@@ -87,18 +87,18 @@ namespace PacMan.API.Controllers
 
             return Ok(ConvertirUsuario(usuario));
         }
-
         [HttpPost("Login")]
         public async Task<ActionResult<UsuarioRespuestaDTO>> Login(LoginDTO request)
         {
-            if (string.IsNullOrWhiteSpace(request.Correo) || string.IsNullOrWhiteSpace(request.Contrasena))
+            if (string.IsNullOrWhiteSpace(request.Correo) ||
+                string.IsNullOrWhiteSpace(request.Contrasena))
             {
                 return BadRequest("Correo y contraseña son obligatorios.");
             }
 
-            var contrasenaHash = SeguridadHelper.GenerarHashSHA256(request.Contrasena);
+            string contrasenaHash = SeguridadHelper.GenerarHashSHA256(request.Contrasena);
 
-            var usuario = await _context.Usuarios.FirstOrDefaultAsync(x =>
+            Usuario? usuario = await _context.Usuarios.FirstOrDefaultAsync(x =>
                 x.Correo == request.Correo &&
                 x.ContrasenaHash == contrasenaHash &&
                 x.EstadoCuenta == "Activo");
@@ -110,20 +110,53 @@ namespace PacMan.API.Controllers
 
             usuario.UltimoAcceso = DateTime.Now;
 
+            string userAgent = Request.Headers["User-Agent"].ToString();
+
+            string dispositivo = "Desconocido";
+            string sistemaOperativo = "Desconocido";
+
+            if (userAgent.Contains("Android"))
+            {
+                dispositivo = "Android";
+                sistemaOperativo = "Android";
+            }
+            else if (userAgent.Contains("iPhone"))
+            {
+                dispositivo = "iPhone";
+                sistemaOperativo = "iOS";
+            }
+            else if (userAgent.Contains("Windows"))
+            {
+                dispositivo = "PC";
+                sistemaOperativo = "Windows";
+            }
+            else if (userAgent.Contains("Mac"))
+            {
+                dispositivo = "Mac";
+                sistemaOperativo = "macOS";
+            }
+            else if (userAgent.Contains("Linux"))
+            {
+                dispositivo = "Linux";
+                sistemaOperativo = "Linux";
+            }
+
+            string direccionIp =
+                HttpContext.Connection.RemoteIpAddress?.ToString() ?? "127.0.0.1";
+
             _context.HistorialAccesos.Add(new HistorialAcceso
             {
                 UsuarioId = usuario.UsuarioId,
                 FechaIngreso = DateTime.Now,
-                DireccionIp = HttpContext.Connection.RemoteIpAddress?.ToString(),
-                Dispositivo = Request.Headers["User-Agent"].ToString(),
-                SistemaOperativo = "No especificado"
+                DireccionIp = direccionIp,
+                Dispositivo = dispositivo,
+                SistemaOperativo = sistemaOperativo
             });
 
             await _context.SaveChangesAsync();
 
             return Ok(ConvertirUsuario(usuario));
         }
-
         private static UsuarioRespuestaDTO ConvertirUsuario(Usuario usuario)
         {
             return new UsuarioRespuestaDTO

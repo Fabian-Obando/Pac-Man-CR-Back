@@ -21,16 +21,25 @@ namespace PacMan.API.Controllers
         public async Task<ActionResult<IEnumerable<SalaRespuestaDTO>>> ObtenerSalas()
         {
             var salas = await _context.Salas
+
+                .Include(x => x.JugadorCreador)
+
+                .Where(x => x.EstadoSala != "Cerrada")
+
+                .OrderByDescending(x => x.FechaCreacion)
+
                 .Select(sala => new SalaRespuestaDTO
                 {
                     SalaId = sala.SalaId,
                     CodigoSala = sala.CodigoSala,
                     JugadorCreadorId = sala.JugadorCreadorId,
+                    NombreCreador = sala.JugadorCreador.NombreUsuario,
                     EstadoSala = sala.EstadoSala,
                     JugadoresActuales = sala.JugadoresActuales,
                     MaxJugadores = sala.MaxJugadores,
                     FechaCreacion = sala.FechaCreacion
                 })
+
                 .ToListAsync();
 
             return Ok(salas);
@@ -65,10 +74,25 @@ namespace PacMan.API.Controllers
         [HttpPost]
         public async Task<ActionResult<SalaRespuestaDTO>> CrearSala(SalaCrearDTO request)
         {
-            var usuarioExiste = await _context.Usuarios.AnyAsync(x => x.UsuarioId == request.JugadorCreadorId && x.EstadoCuenta == "Activo");
+            var usuarioExiste = await _context.Usuarios.AnyAsync(x =>
+                x.UsuarioId == request.JugadorCreadorId &&
+                x.EstadoCuenta == "Activo");
+
             if (!usuarioExiste)
             {
                 return BadRequest("El jugador creador no existe o no está activo.");
+            }
+
+            // Buscar si el usuario ya tiene una sala abierta
+            var salaExistente = await _context.Salas
+                .Include(s => s.JugadorCreador)
+                .FirstOrDefaultAsync(x =>
+                    x.JugadorCreadorId == request.JugadorCreadorId &&
+                    x.EstadoSala != "Cerrada");
+
+            if (salaExistente != null)
+            {
+                return Ok(ConvertirSala(salaExistente));
             }
 
             var sala = new Sala
@@ -84,7 +108,12 @@ namespace PacMan.API.Controllers
             _context.Salas.Add(sala);
             await _context.SaveChangesAsync();
 
-            return CreatedAtAction(nameof(ObtenerSala), new { id = sala.SalaId }, ConvertirSala(sala));
+            // Volver a consultar la sala para cargar el creador
+            var salaCreada = await _context.Salas
+                .Include(s => s.JugadorCreador)
+                .FirstAsync(s => s.SalaId == sala.SalaId);
+
+            return Ok(ConvertirSala(salaCreada));
         }
 
         [HttpPost("{id}/unirse/{usuarioId}")]
@@ -171,6 +200,7 @@ namespace PacMan.API.Controllers
                 SalaId = sala.SalaId,
                 CodigoSala = sala.CodigoSala,
                 JugadorCreadorId = sala.JugadorCreadorId,
+                NombreCreador = sala.JugadorCreador?.NombreUsuario ?? "",
                 EstadoSala = sala.EstadoSala,
                 JugadoresActuales = sala.JugadoresActuales,
                 MaxJugadores = sala.MaxJugadores,
@@ -178,4 +208,5 @@ namespace PacMan.API.Controllers
             };
         }
     }
+    
 }

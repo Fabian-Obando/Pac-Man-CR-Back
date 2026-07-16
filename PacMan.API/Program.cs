@@ -7,7 +7,8 @@ using PacMan.LogicaNegocio.Implementaciones;
 
 var builder = WebApplication.CreateBuilder(args);
 
-builder.Services.AddControllers()
+builder.Services
+    .AddControllers()
     .AddJsonOptions(options =>
     {
         options.JsonSerializerOptions.ReferenceHandler = ReferenceHandler.IgnoreCycles;
@@ -19,9 +20,17 @@ builder.Services.AddCors(options =>
     options.AddPolicy("PacManCors", policy =>
     {
         policy
-            .WithOrigins("http://localhost:4200", "http://localhost:8100", "capacitor://localhost", "ionic://localhost")
+            .WithOrigins(
+                "http://localhost:4200",
+                "http://localhost:8100",
+                "http://localhost:8101",
+                "http://127.0.0.1:8100",
+                "http://127.0.0.1:8101",
+                "capacitor://localhost",
+                "ionic://localhost")
             .AllowAnyHeader()
-            .AllowAnyMethod();
+            .AllowAnyMethod()
+            .AllowCredentials();
     });
 });
 
@@ -32,7 +41,8 @@ builder.Services.AddAutoMapper(typeof(AutoMapperProfile));
 
 builder.Services.AddDbContext<VentasContext>(options =>
 {
-    options.UseSqlServer(builder.Configuration.GetConnectionString("PacManConnection"));
+    options.UseSqlServer(
+        builder.Configuration.GetConnectionString("PacManConnection"));
 });
 
 builder.Services.AddScoped<IAmigoLN, AmigoLN>();
@@ -73,8 +83,14 @@ if (app.Environment.IsDevelopment())
     app.UseSwaggerUI();
 }
 
-app.UseHttpsRedirection();
+app.UseRouting();
+
 app.UseCors("PacManCors");
+
+app.UseHttpsRedirection();
+
 app.UseAuthorization();
+
 app.MapControllers();
+
 app.Run();

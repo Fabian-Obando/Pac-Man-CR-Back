@@ -14,6 +14,6 @@ public partial class RankingGlobal
     public int? PosicionActual { get; set; }
 
     public DateTime FechaActualizacion { get; set; }
-
+    
     public virtual Usuario Usuario { get; set; } = null!;
 }
