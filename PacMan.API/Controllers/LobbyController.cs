@@ -8,558 +8,1694 @@ namespace PacMan.API.Controllers
 {
     [Route("api/[controller]")]
     [ApiController]
-    public partial class LobbyController : ControllerBase
+    public class LobbyController : ControllerBase
     {
+        /* =========================================================
+           CONTEXTO
+        ========================================================= */
 
         private readonly VentasContext _context;
 
-        public LobbyController(VentasContext context)
+
+        /* =========================================================
+           CONSTRUCTOR
+        ========================================================= */
+
+        public LobbyController(
+            VentasContext context
+        )
         {
             _context = context;
         }
 
-        //==================================================
-        // OBTENER LOBBY
-        //==================================================
 
-        [HttpGet("{salaId}")]
-        public async Task<ActionResult<LobbyRespuestaDTO>> ObtenerLobby(int salaId)
+        /* =========================================================
+           OBTENER LOBBY
+
+           IMPORTANTE:
+           Ahora permite consultar tanto:
+
+           - Pendiente
+           - Jugando
+
+           Esto evita perder PartidaId cuando el creador
+           inicia la partida.
+        ========================================================= */
+
+        [HttpGet("{salaId:int}")]
+        public async Task<ActionResult<LobbyRespuestaDTO>>
+            ObtenerLobby(
+                int salaId
+            )
         {
+            var sala =
+                await _context.Salas
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(
+                        x =>
+                            x.SalaId == salaId
+                    );
 
-            var sala = await _context.Salas
-                .Include(x => x.Partida)
-                .FirstOrDefaultAsync(x => x.SalaId == salaId);
 
             if (sala == null)
-                return NotFound("Sala no encontrada.");
-
-            var partida = await _context.Partidas
-
-                .Include(x => x.Mapa)
-
-                .Include(x => x.Dificultad)
-
-                .Include(x => x.ParticipantesPartida)
-
-                    .ThenInclude(x => x.Usuario)
-
-                .Include(x => x.ParticipantesPartida)
-
-                    .ThenInclude(x => x.Rol)
-
-                .FirstOrDefaultAsync(x =>
-
-                    x.SalaId == salaId &&
-                    x.EstadoPartida == "Pendiente");
-
-            if (partida == null)
             {
-                return Ok(new LobbyRespuestaDTO
-                {
-                    SalaId = sala.SalaId,
-                    CodigoSala = sala.CodigoSala,
-                    JugadorCreadorId = sala.JugadorCreadorId,
-                    EstadoSala = sala.EstadoSala,
-                    JugadoresActuales = sala.JugadoresActuales,
-                    MaxJugadores = sala.MaxJugadores,
-                    Jugadores = new List<JugadorLobbyRespuestaDTO>()
-                });
+                return NotFound(
+                    "Sala no encontrada."
+                );
             }
 
-            var respuesta = new LobbyRespuestaDTO
+
+            /* -----------------------------------------------------
+               Buscar la partida activa de la sala.
+
+               Pendiente = Lobby
+               Jugando   = Partida iniciada
+            ----------------------------------------------------- */
+
+            var partida =
+                await _context.Partidas
+
+                    .AsNoTracking()
+
+                    .Include(x => x.Mapa)
+
+                    .Include(x => x.Dificultad)
+
+                    .Include(x => x.ParticipantesPartida)
+                        .ThenInclude(x => x.Usuario)
+
+                    .Include(x => x.ParticipantesPartida)
+                        .ThenInclude(x => x.Rol)
+
+                    .Where(
+                        x =>
+                            x.SalaId == salaId
+                            &&
+                            (
+                                x.EstadoPartida == "Pendiente"
+                                ||
+                                x.EstadoPartida == "Jugando"
+                                ||
+                                x.EstadoPartida == "EnCurso"
+                            )
+                    )
+
+                    .OrderByDescending(
+                        x => x.PartidaId
+                    )
+
+                    .FirstOrDefaultAsync();
+
+
+            /* -----------------------------------------------------
+               La sala existe pero todavía no tiene lobby
+            ----------------------------------------------------- */
+
+            if (partida == null)
             {
-
-                SalaId = sala.SalaId,
-
-                PartidaId = partida.PartidaId,
-
-                CodigoSala = sala.CodigoSala,
-
-                JugadorCreadorId = sala.JugadorCreadorId,
-
-                EstadoSala = sala.EstadoSala,
-
-                EstadoPartida = partida.EstadoPartida,
-
-                JugadoresActuales = sala.JugadoresActuales,
-
-                MaxJugadores = sala.MaxJugadores,
-
-                MapaId = partida.MapaId,
-
-                NombreMapa = partida.Mapa.NombreMapa,
-
-                DificultadId = partida.DificultadId,
-
-                NombreDificultad = partida.Dificultad.NombreDificultad,
-
-                TodosListos = partida.ParticipantesPartida
-                    .All(x => x.EstadoJugador == "Listo"),
-
-                Jugadores = partida.ParticipantesPartida
-
-                    .OrderBy(x => x.ParticipanteId)
-
-                    .Select(x => new JugadorLobbyRespuestaDTO
+                return Ok(
+                    new LobbyRespuestaDTO
                     {
+                        SalaId =
+                            sala.SalaId,
 
-                        ParticipanteId = x.ParticipanteId,
+                        PartidaId =
+                            null,
 
-                        UsuarioId = x.UsuarioId,
+                        CodigoSala =
+                            sala.CodigoSala,
 
-                        NombreUsuario =
+                        JugadorCreadorId =
+                            sala.JugadorCreadorId,
 
-                            x.EsBot
-                            ? "BOT"
-                            : x.Usuario!.NombreUsuario,
+                        EstadoSala =
+                            sala.EstadoSala,
 
-                        RolId = x.RolId,
+                        EstadoPartida =
+                            string.Empty,
 
-                        NombreRol = x.Rol.NombreRol,
+                        JugadoresActuales =
+                            sala.JugadoresActuales,
 
-                        EsBot = x.EsBot,
+                        MaxJugadores =
+                            sala.MaxJugadores,
 
-                        EstadoJugador = x.EstadoJugador,
+                        MapaId =
+                            null,
 
-                        PuntosPartida = x.PuntosPartida,
+                        NombreMapa =
+                            string.Empty,
 
-                        EsCreador =
-                            x.UsuarioId == sala.JugadorCreadorId
+                        DificultadId =
+                            null,
 
-                    }).ToList()
+                        NombreDificultad =
+                            string.Empty,
 
-            };
+                        TodosListos =
+                            false,
 
-            return Ok(respuesta);
+                        Jugadores =
+                            new List<JugadorLobbyRespuestaDTO>()
+                    }
+                );
+            }
 
+
+            return Ok(
+                ConstruirRespuesta(
+                    sala,
+                    partida
+                )
+            );
         }
 
-        //==================================================
-        // INICIALIZAR LOBBY
-        //==================================================
 
-        [HttpPost("{salaId}/Inicializar")]
+        /* =========================================================
+           INICIALIZAR LOBBY
+        ========================================================= */
+
+        [HttpPost("{salaId:int}/Inicializar")]
         public async Task<ActionResult<LobbyRespuestaDTO>>
             InicializarLobby(
-            int salaId,
-            LobbyInicializarDTO request)
+                int salaId,
+                LobbyInicializarDTO request
+            )
         {
+            /* -----------------------------------------------------
+               Sala
+            ----------------------------------------------------- */
 
-            var sala = await _context.Salas
-                .FirstOrDefaultAsync(x => x.SalaId == salaId);
+            var sala =
+                await _context.Salas
+                    .FirstOrDefaultAsync(
+                        x =>
+                            x.SalaId == salaId
+                    );
+
 
             if (sala == null)
-                return NotFound("Sala no encontrada.");
-
-            var existe = await _context.Partidas.AnyAsync(x =>
-                x.SalaId == salaId &&
-                x.EstadoPartida == "Pendiente");
-
-            if (existe)
-                return BadRequest("El lobby ya fue creado.");
-
-            var partida = new Partida
             {
+                return NotFound(
+                    "Sala no encontrada."
+                );
+            }
 
-                SalaId = sala.SalaId,
 
-                MapaId = request.MapaId ?? 1,
+            /* -----------------------------------------------------
+               Validar usuario
+            ----------------------------------------------------- */
 
-                DificultadId = request.DificultadId ?? 1,
+            var usuario =
+                await _context.Usuarios
+                    .FirstOrDefaultAsync(
+                        x =>
+                            x.UsuarioId ==
+                            request.UsuarioId
+                            &&
+                            x.EstadoCuenta == "Activo"
+                    );
 
-                EstadoPartida = "Pendiente"
 
-            };
+            if (usuario == null)
+            {
+                return BadRequest(
+                    "El usuario no existe o no está activo."
+                );
+            }
 
-            _context.Partidas.Add(partida);
+
+            /* -----------------------------------------------------
+               Si ya existe una partida activa, reutilizarla.
+
+               Esto evita crear múltiples partidas para una
+               misma sala.
+            ----------------------------------------------------- */
+
+            var existente =
+                await _context.Partidas
+                    .FirstOrDefaultAsync(
+                        x =>
+                            x.SalaId == salaId
+                            &&
+                            (
+                                x.EstadoPartida == "Pendiente"
+                                ||
+                                x.EstadoPartida == "Jugando"
+                                ||
+                                x.EstadoPartida == "EnCurso"
+                            )
+                    );
+
+
+            if (existente != null)
+            {
+                return await ObtenerLobby(
+                    salaId
+                );
+            }
+
+
+            /* -----------------------------------------------------
+               Validar mapa
+            ----------------------------------------------------- */
+
+            int mapaId =
+                request.MapaId ?? 1;
+
+
+            bool mapaExiste =
+                await _context.Mapas
+                    .AnyAsync(
+                        x =>
+                            x.MapaId == mapaId
+                    );
+
+
+            if (!mapaExiste)
+            {
+                var primerMapa =
+                    await _context.Mapas
+                        .OrderBy(x => x.MapaId)
+                        .Select(x => x.MapaId)
+                        .FirstOrDefaultAsync();
+
+
+                if (primerMapa <= 0)
+                {
+                    return BadRequest(
+                        "No existen mapas disponibles."
+                    );
+                }
+
+
+                mapaId =
+                    primerMapa;
+            }
+
+
+            /* -----------------------------------------------------
+               Validar dificultad
+            ----------------------------------------------------- */
+
+            int dificultadId =
+                request.DificultadId ?? 1;
+
+
+            bool dificultadExiste =
+                await _context.Dificultades
+                    .AnyAsync(
+                        x =>
+                            x.DificultadId ==
+                            dificultadId
+                    );
+
+
+            if (!dificultadExiste)
+            {
+                var primeraDificultad =
+                    await _context.Dificultades
+                        .OrderBy(
+                            x => x.DificultadId
+                        )
+                        .Select(
+                            x => x.DificultadId
+                        )
+                        .FirstOrDefaultAsync();
+
+
+                if (
+                    primeraDificultad <= 0
+                )
+                {
+                    return BadRequest(
+                        "No existen dificultades disponibles."
+                    );
+                }
+
+
+                dificultadId =
+                    primeraDificultad;
+            }
+
+
+            /* -----------------------------------------------------
+               Crear partida/lobby
+            ----------------------------------------------------- */
+
+            var partida =
+                new Partida
+                {
+                    SalaId =
+                        sala.SalaId,
+
+                    MapaId =
+                        mapaId,
+
+                    DificultadId =
+                        dificultadId,
+
+                    FechaInicio =
+                        null,
+
+                    FechaFin =
+                        null,
+
+                    EstadoPartida =
+                        "Pendiente",
+
+                    GanadorId =
+                        null
+                };
+
+
+            _context.Partidas.Add(
+                partida
+            );
+
 
             await _context.SaveChangesAsync();
 
-            var participante = new ParticipantesPartidum
-            {
 
-                PartidaId = partida.PartidaId,
+            /* -----------------------------------------------------
+               Agregar creador
+            ----------------------------------------------------- */
 
-                UsuarioId = request.UsuarioId,
+            var participante =
+                new ParticipantesPartidum
+                {
+                    PartidaId =
+                        partida.PartidaId,
 
-                RolId = 1,
+                    UsuarioId =
+                        request.UsuarioId,
 
-                EstadoJugador = "Seleccionando",
+                    RolId =
+                        1,
 
-                EsBot = false,
+                    EsBot =
+                        false,
 
-                PuntosPartida = 0
+                    PuntosPartida =
+                        0,
 
-            };
+                    EstadoJugador =
+                        "Seleccionando"
+                };
 
-            _context.ParticipantesPartida.Add(participante);
 
-            sala.JugadoresActuales = 1;
+            _context.ParticipantesPartida.Add(
+                participante
+            );
+
+
+            sala.JugadoresActuales =
+                1;
+
+            sala.EstadoSala =
+                "Esperando";
+
 
             await _context.SaveChangesAsync();
 
-            return await ObtenerLobby(salaId);
 
+            return await ObtenerLobby(
+                salaId
+            );
         }
 
-        //==================================================
-        // UNIRSE AL LOBBY
-        //==================================================
 
-        [HttpPost("{salaId}/Unirse")]
+        /* =========================================================
+           UNIRSE AL LOBBY
+        ========================================================= */
+
+        [HttpPost("{salaId:int}/Unirse")]
         public async Task<ActionResult<LobbyRespuestaDTO>>
             UnirseLobby(
-            int salaId,
-            LobbyUnirseDTO request)
+                int salaId,
+                LobbyUnirseDTO request
+            )
         {
+            var sala =
+                await _context.Salas
+                    .FirstOrDefaultAsync(
+                        x =>
+                            x.SalaId == salaId
+                    );
 
-            var sala = await _context.Salas
-                .FirstOrDefaultAsync(x => x.SalaId == salaId);
 
             if (sala == null)
-                return NotFound("Sala no encontrada.");
+            {
+                return NotFound(
+                    "Sala no encontrada."
+                );
+            }
 
-            var partida = await _context.Partidas
-                .FirstOrDefaultAsync(x =>
-                    x.SalaId == salaId &&
-                    x.EstadoPartida == "Pendiente");
+
+            /* -----------------------------------------------------
+               Solamente se puede entrar mientras está esperando.
+            ----------------------------------------------------- */
+
+            var partida =
+                await _context.Partidas
+                    .Include(
+                        x =>
+                            x.ParticipantesPartida
+                    )
+                    .FirstOrDefaultAsync(
+                        x =>
+                            x.SalaId == salaId
+                            &&
+                            x.EstadoPartida ==
+                            "Pendiente"
+                    );
+
 
             if (partida == null)
-                return BadRequest("El lobby no existe.");
+            {
+                return BadRequest(
+                    "El lobby ya no está disponible."
+                );
+            }
 
-            if (sala.JugadoresActuales >= sala.MaxJugadores)
-                return BadRequest("La sala está llena.");
 
-            bool yaExiste = await _context.ParticipantesPartida.AnyAsync(x =>
-                x.PartidaId == partida.PartidaId &&
-                x.UsuarioId == request.UsuarioId);
+            /* -----------------------------------------------------
+               Usuario
+            ----------------------------------------------------- */
+
+            bool usuarioExiste =
+                await _context.Usuarios
+                    .AnyAsync(
+                        x =>
+                            x.UsuarioId ==
+                            request.UsuarioId
+                            &&
+                            x.EstadoCuenta ==
+                            "Activo"
+                    );
+
+
+            if (!usuarioExiste)
+            {
+                return BadRequest(
+                    "El usuario no existe o no está activo."
+                );
+            }
+
+
+            /* -----------------------------------------------------
+               Ya está dentro
+            ----------------------------------------------------- */
+
+            bool yaExiste =
+                partida.ParticipantesPartida
+                    .Any(
+                        x =>
+                            x.UsuarioId ==
+                            request.UsuarioId
+                    );
+
 
             if (yaExiste)
-                return await ObtenerLobby(salaId);
-
-            var participante = new ParticipantesPartidum
             {
+                return await ObtenerLobby(
+                    salaId
+                );
+            }
 
-                PartidaId = partida.PartidaId,
 
-                UsuarioId = request.UsuarioId,
+            /* -----------------------------------------------------
+               Capacidad real según participantes
+            ----------------------------------------------------- */
 
-                RolId = 1,
+            if (
+                partida.ParticipantesPartida.Count
+                >=
+                sala.MaxJugadores
+            )
+            {
+                return BadRequest(
+                    "La sala está llena."
+                );
+            }
 
-                EstadoJugador = "Seleccionando",
 
-                EsBot = false,
+            /* -----------------------------------------------------
+               Elegir un rol disponible automáticamente
+            ----------------------------------------------------- */
 
-                PuntosPartida = 0
+            int rolInicial =
+                ObtenerRolDisponible(
+                    partida.ParticipantesPartida
+                );
 
-            };
 
-            _context.ParticipantesPartida.Add(participante);
+            if (rolInicial <= 0)
+            {
+                return BadRequest(
+                    "No existen roles disponibles."
+                );
+            }
 
-            sala.JugadoresActuales++;
+
+            var participante =
+                new ParticipantesPartidum
+                {
+                    PartidaId =
+                        partida.PartidaId,
+
+                    UsuarioId =
+                        request.UsuarioId,
+
+                    RolId =
+                        rolInicial,
+
+                    EsBot =
+                        false,
+
+                    PuntosPartida =
+                        0,
+
+                    EstadoJugador =
+                        "Seleccionando"
+                };
+
+
+            _context.ParticipantesPartida.Add(
+                participante
+            );
+
+
+            sala.JugadoresActuales =
+                partida.ParticipantesPartida.Count
+                +
+                1;
+
 
             await _context.SaveChangesAsync();
 
-            return await ObtenerLobby(salaId);
 
+            return await ObtenerLobby(
+                salaId
+            );
         }
 
-        //==================================================
-        // AGREGAR BOT
-        //==================================================
 
-        [HttpPost("{salaId}/AgregarBot")]
+        /* =========================================================
+           AGREGAR BOT
+        ========================================================= */
+
+        [HttpPost("{salaId:int}/AgregarBot")]
         public async Task<ActionResult<LobbyRespuestaDTO>>
             AgregarBot(
-            int salaId,
-            LobbyAgregarBotDTO request)
+                int salaId,
+                LobbyAgregarBotDTO request
+            )
         {
+            var sala =
+                await _context.Salas
+                    .FirstOrDefaultAsync(
+                        x =>
+                            x.SalaId == salaId
+                    );
 
-            var sala = await _context.Salas
-                .FirstOrDefaultAsync(x => x.SalaId == salaId);
 
             if (sala == null)
-                return NotFound("Sala no encontrada.");
+            {
+                return NotFound(
+                    "Sala no encontrada."
+                );
+            }
 
-            if (sala.JugadorCreadorId != request.UsuarioCreadorId)
-                return BadRequest("Solo el creador puede agregar bots.");
 
-            if (sala.JugadoresActuales >= sala.MaxJugadores)
-                return BadRequest("La sala está llena.");
+            /* -----------------------------------------------------
+               Solo creador
+            ----------------------------------------------------- */
 
-            var partida = await _context.Partidas
-                .Include(x => x.ParticipantesPartida)
-                .FirstOrDefaultAsync(x =>
-                    x.SalaId == salaId &&
-                    x.EstadoPartida == "Pendiente");
+            if (
+                sala.JugadorCreadorId !=
+                request.UsuarioCreadorId
+            )
+            {
+                return BadRequest(
+                    "Solo el creador puede agregar bots."
+                );
+            }
+
+
+            /* -----------------------------------------------------
+               Partida
+            ----------------------------------------------------- */
+
+            var partida =
+                await _context.Partidas
+
+                    .Include(
+                        x =>
+                            x.ParticipantesPartida
+                    )
+
+                    .FirstOrDefaultAsync(
+                        x =>
+                            x.SalaId == salaId
+                            &&
+                            x.EstadoPartida ==
+                            "Pendiente"
+                    );
+
 
             if (partida == null)
-                return BadRequest("No existe un lobby.");
+            {
+                return BadRequest(
+                    "No existe un lobby disponible."
+                );
+            }
 
-            int pacman =
-                partida.ParticipantesPartida.Count(x => x.RolId == 1);
 
-            int fantasma =
-                partida.ParticipantesPartida.Count(x => x.RolId == 2);
+            if (
+                partida.ParticipantesPartida.Count
+                >=
+                sala.MaxJugadores
+            )
+            {
+                return BadRequest(
+                    "La sala está llena."
+                );
+            }
 
-            int monstruo =
-                partida.ParticipantesPartida.Count(x => x.RolId == 3);
+
+            /* -----------------------------------------------------
+               Rol solicitado o automático
+            ----------------------------------------------------- */
 
             int rolDisponible;
 
-            if (pacman < 2)
-                rolDisponible = 1;
-            else if (fantasma < 1)
-                rolDisponible = 2;
-            else if (monstruo < 1)
-                rolDisponible = 3;
-            else
-                return BadRequest("Todos los roles ya fueron ocupados.");
 
-            var bot = new ParticipantesPartidum
+            if (
+                request.RolId >= 1 &&
+                request.RolId <= 3
+            )
             {
-                PartidaId = partida.PartidaId,
-                UsuarioId = null,
-                RolId = rolDisponible,
-                EsBot = true,
-                EstadoJugador = "Listo",
-                PuntosPartida = 0
-            };
+                if (
+                    !RolDisponible(
+                        partida.ParticipantesPartida,
+                        request.RolId
+                    )
+                )
+                {
+                    return BadRequest(
+                        "Ese rol ya alcanzó su máximo."
+                    );
+                }
 
-            _context.ParticipantesPartida.Add(bot);
 
-            sala.JugadoresActuales++;
-
-            await _context.SaveChangesAsync();
-
-            return await ObtenerLobby(salaId);
-
-        }
-
-        //==================================================
-        // CAMBIAR ROL
-        //==================================================
-        [HttpPut("{salaId}/Rol")]
-        public async Task<ActionResult<LobbyRespuestaDTO>>
-            CambiarRol(
-            int salaId,
-            LobbyCambiarRolDTO request)
-        {
-
-            var partida = await _context.Partidas
-                .Include(x => x.ParticipantesPartida)
-                .FirstOrDefaultAsync(x =>
-                    x.SalaId == salaId &&
-                    x.EstadoPartida == "Pendiente");
-
-            if (partida == null)
-                return BadRequest("No existe el lobby.");
-
-            var jugador = partida.ParticipantesPartida
-                .FirstOrDefault(x =>
-                    x.UsuarioId == request.UsuarioId);
-
-            if (jugador == null)
-                return NotFound("Jugador no encontrado.");
-
-            if (jugador.RolId != request.RolId)
-            {
-
-                int cantidad = partida.ParticipantesPartida
-                    .Count(x => x.RolId == request.RolId);
-
-                if (request.RolId == 1 && cantidad >= 2)
-                    return BadRequest("Ya existen dos Pac-Man.");
-
-                if (request.RolId == 2 && cantidad >= 1)
-                    return BadRequest("Ya existe un Fantasma.");
-
-                if (request.RolId == 3 && cantidad >= 1)
-                    return BadRequest("Ya existe un Monstruo.");
-
+                rolDisponible =
+                    request.RolId;
             }
 
-            jugador.RolId = request.RolId;
+            else
+            {
+                rolDisponible =
+                    ObtenerRolDisponible(
+                        partida.ParticipantesPartida
+                    );
+            }
+
+
+            if (rolDisponible <= 0)
+            {
+                return BadRequest(
+                    "Todos los roles ya están ocupados."
+                );
+            }
+
+
+            /* -----------------------------------------------------
+               Crear bot
+            ----------------------------------------------------- */
+
+            var bot =
+                new ParticipantesPartidum
+                {
+                    PartidaId =
+                        partida.PartidaId,
+
+                    UsuarioId =
+                        null,
+
+                    RolId =
+                        rolDisponible,
+
+                    EsBot =
+                        true,
+
+                    PuntosPartida =
+                        0,
+
+                    EstadoJugador =
+                        "Listo"
+                };
+
+
+            _context.ParticipantesPartida.Add(
+                bot
+            );
+
+
+            sala.JugadoresActuales =
+                partida.ParticipantesPartida.Count
+                +
+                1;
+
 
             await _context.SaveChangesAsync();
 
-            return await ObtenerLobby(salaId);
 
+            return await ObtenerLobby(
+                salaId
+            );
         }
 
-        //==================================================
-        // CAMBIAR ESTADO
-        //==================================================
 
-        [HttpPut("{salaId}/Estado")]
+        /* =========================================================
+           CAMBIAR ROL
+        ========================================================= */
+
+        [HttpPut("{salaId:int}/Rol")]
         public async Task<ActionResult<LobbyRespuestaDTO>>
-            CambiarEstado(
-            int salaId,
-            LobbyCambiarEstadoDTO request)
+            CambiarRol(
+                int salaId,
+                LobbyCambiarRolDTO request
+            )
         {
+            if (
+                request.RolId < 1 ||
+                request.RolId > 3
+            )
+            {
+                return BadRequest(
+                    "Rol inválido."
+                );
+            }
 
-            var partida = await _context.Partidas
-                .FirstOrDefaultAsync(x =>
-                    x.SalaId == salaId &&
-                    x.EstadoPartida == "Pendiente");
+
+            var partida =
+                await _context.Partidas
+
+                    .Include(
+                        x =>
+                            x.ParticipantesPartida
+                    )
+
+                    .FirstOrDefaultAsync(
+                        x =>
+                            x.SalaId == salaId
+                            &&
+                            x.EstadoPartida ==
+                            "Pendiente"
+                    );
+
 
             if (partida == null)
-                return BadRequest();
+            {
+                return BadRequest(
+                    "El lobby no está disponible."
+                );
+            }
 
-            var jugador = await _context.ParticipantesPartida
-                .FirstOrDefaultAsync(x =>
-                    x.PartidaId == partida.PartidaId &&
-                    x.UsuarioId == request.UsuarioId);
+
+            var jugador =
+                partida.ParticipantesPartida
+                    .FirstOrDefault(
+                        x =>
+                            x.UsuarioId ==
+                            request.UsuarioId
+                            &&
+                            !x.EsBot
+                    );
+
 
             if (jugador == null)
-                return NotFound();
+            {
+                return NotFound(
+                    "Jugador no encontrado."
+                );
+            }
 
-            jugador.EstadoJugador = request.EstadoJugador;
+
+            /* -----------------------------------------------------
+               Si ya tiene ese rol no hacer nada
+            ----------------------------------------------------- */
+
+            if (
+                jugador.RolId ==
+                request.RolId
+            )
+            {
+                return await ObtenerLobby(
+                    salaId
+                );
+            }
+
+
+            /* -----------------------------------------------------
+               Validar cupo del nuevo rol
+            ----------------------------------------------------- */
+
+            var otros =
+                partida.ParticipantesPartida
+                    .Where(
+                        x =>
+                            x.ParticipanteId !=
+                            jugador.ParticipanteId
+                    )
+                    .ToList();
+
+
+            if (
+                !RolDisponible(
+                    otros,
+                    request.RolId
+                )
+            )
+            {
+                return request.RolId switch
+                {
+                    1 =>
+                        BadRequest(
+                            "Ya existen dos Pac-Man."
+                        ),
+
+                    2 =>
+                        BadRequest(
+                            "Ya existe un Fantasma."
+                        ),
+
+                    3 =>
+                        BadRequest(
+                            "Ya existe un Monstruo."
+                        ),
+
+                    _ =>
+                        BadRequest(
+                            "Rol no disponible."
+                        )
+                };
+            }
+
+
+            /* -----------------------------------------------------
+               Cambiar rol
+
+               Al cambiar personaje vuelve a Seleccionando,
+               obligándolo a confirmar otra vez.
+            ----------------------------------------------------- */
+
+            jugador.RolId =
+                request.RolId;
+
+            jugador.EstadoJugador =
+                "Seleccionando";
+
 
             await _context.SaveChangesAsync();
 
-            return await ObtenerLobby(salaId);
 
+            return await ObtenerLobby(
+                salaId
+            );
         }
-        //==================================================
-        // INICIAR PARTIDA
-        //==================================================
 
-        [HttpPost("{salaId}/Iniciar")]
+
+        /* =========================================================
+           CAMBIAR ESTADO LISTO / SELECCIONANDO
+        ========================================================= */
+
+        [HttpPut("{salaId:int}/Estado")]
         public async Task<ActionResult<LobbyRespuestaDTO>>
-      IniciarPartida(
-      int salaId,
-      LobbyIniciarPartidaDTO request)
+            CambiarEstado(
+                int salaId,
+                LobbyCambiarEstadoDTO request
+            )
         {
+            var partida =
+                await _context.Partidas
 
-            var sala = await _context.Salas
-                .FirstOrDefaultAsync(x => x.SalaId == salaId);
+                    .FirstOrDefaultAsync(
+                        x =>
+                            x.SalaId == salaId
+                            &&
+                            x.EstadoPartida ==
+                            "Pendiente"
+                    );
 
-            if (sala == null)
-                return NotFound("Sala no encontrada.");
-
-            if (sala.JugadorCreadorId != request.UsuarioCreadorId)
-                return BadRequest("Solo el creador puede iniciar.");
-
-            var partida = await _context.Partidas
-
-                .Include(x => x.ParticipantesPartida)
-
-                .FirstOrDefaultAsync(x =>
-
-                    x.SalaId == salaId &&
-                    x.EstadoPartida == "Pendiente");
 
             if (partida == null)
-                return BadRequest("No existe un lobby.");
+            {
+                return BadRequest(
+                    "El lobby ya no está disponible."
+                );
+            }
 
-            if (partida.ParticipantesPartida.Count != 4)
-                return BadRequest("Se requieren 4 participantes.");
+
+            var jugador =
+                await _context.ParticipantesPartida
+                    .FirstOrDefaultAsync(
+                        x =>
+                            x.PartidaId ==
+                            partida.PartidaId
+                            &&
+                            x.UsuarioId ==
+                            request.UsuarioId
+                            &&
+                            !x.EsBot
+                    );
+
+
+            if (jugador == null)
+            {
+                return NotFound(
+                    "Jugador no encontrado."
+                );
+            }
+
+
+            string estado =
+                (
+                    request.EstadoJugador
+                    ??
+                    string.Empty
+                )
+                .Trim();
+
+
+            if (
+                !estado.Equals(
+                    "Listo",
+                    StringComparison.OrdinalIgnoreCase
+                )
+                &&
+                !estado.Equals(
+                    "Seleccionando",
+                    StringComparison.OrdinalIgnoreCase
+                )
+            )
+            {
+                return BadRequest(
+                    "Estado del jugador inválido."
+                );
+            }
+
+
+            jugador.EstadoJugador =
+                estado.Equals(
+                    "Listo",
+                    StringComparison.OrdinalIgnoreCase
+                )
+                    ? "Listo"
+                    : "Seleccionando";
+
+
+            await _context.SaveChangesAsync();
+
+
+            return await ObtenerLobby(
+                salaId
+            );
+        }
+
+
+        /* =========================================================
+           INICIAR PARTIDA
+
+           ESTE ERA UNO DE LOS PUNTOS DEL ERROR.
+        ========================================================= */
+
+        [HttpPost("{salaId:int}/Iniciar")]
+        public async Task<ActionResult<LobbyRespuestaDTO>>
+            IniciarPartida(
+                int salaId,
+                LobbyIniciarPartidaDTO request
+            )
+        {
+            /* -----------------------------------------------------
+               Sala
+            ----------------------------------------------------- */
+
+            var sala =
+                await _context.Salas
+                    .FirstOrDefaultAsync(
+                        x =>
+                            x.SalaId == salaId
+                    );
+
+
+            if (sala == null)
+            {
+                return NotFound(
+                    "Sala no encontrada."
+                );
+            }
+
+
+            /* -----------------------------------------------------
+               Creador
+            ----------------------------------------------------- */
+
+            if (
+                sala.JugadorCreadorId !=
+                request.UsuarioCreadorId
+            )
+            {
+                return BadRequest(
+                    "Solo el creador puede iniciar la partida."
+                );
+            }
+
+
+            /* -----------------------------------------------------
+               Partida pendiente
+            ----------------------------------------------------- */
+
+            var partida =
+                await _context.Partidas
+
+                    .Include(
+                        x =>
+                            x.ParticipantesPartida
+                    )
+
+                    .FirstOrDefaultAsync(
+                        x =>
+                            x.SalaId == salaId
+                            &&
+                            x.EstadoPartida ==
+                            "Pendiente"
+                    );
+
+
+            /*
+             * Si ya fue iniciada desde otro intento,
+             * devolver la partida Jugando.
+             */
+            if (partida == null)
+            {
+                var yaIniciada =
+                    await _context.Partidas
+
+                        .Include(x => x.Mapa)
+
+                        .Include(x => x.Dificultad)
+
+                        .Include(x => x.ParticipantesPartida)
+                            .ThenInclude(x => x.Usuario)
+
+                        .Include(x => x.ParticipantesPartida)
+                            .ThenInclude(x => x.Rol)
+
+                        .Where(
+                            x =>
+                                x.SalaId == salaId
+                                &&
+                                (
+                                    x.EstadoPartida ==
+                                    "Jugando"
+                                    ||
+                                    x.EstadoPartida ==
+                                    "EnCurso"
+                                )
+                        )
+
+                        .OrderByDescending(
+                            x => x.PartidaId
+                        )
+
+                        .FirstOrDefaultAsync();
+
+
+                if (yaIniciada != null)
+                {
+                    return Ok(
+                        ConstruirRespuesta(
+                            sala,
+                            yaIniciada
+                        )
+                    );
+                }
+
+
+                return BadRequest(
+                    "No existe un lobby activo."
+                );
+            }
+
+
+            /* -----------------------------------------------------
+               Exactamente 4 participantes
+            ----------------------------------------------------- */
+
+            if (
+                partida.ParticipantesPartida.Count
+                !=
+                4
+            )
+            {
+                return BadRequest(
+                    "Se requieren exactamente 4 participantes."
+                );
+            }
+
+
+            /* -----------------------------------------------------
+               Distribución de personajes
+            ----------------------------------------------------- */
 
             int pacman =
-                partida.ParticipantesPartida.Count(x => x.RolId == 1);
+                partida.ParticipantesPartida
+                    .Count(
+                        x =>
+                            x.RolId == 1
+                    );
+
 
             int fantasma =
-                partida.ParticipantesPartida.Count(x => x.RolId == 2);
+                partida.ParticipantesPartida
+                    .Count(
+                        x =>
+                            x.RolId == 2
+                    );
+
 
             int monstruo =
-                partida.ParticipantesPartida.Count(x => x.RolId == 3);
+                partida.ParticipantesPartida
+                    .Count(
+                        x =>
+                            x.RolId == 3
+                    );
+
 
             if (pacman != 2)
-                return BadRequest("Debe haber exactamente 2 Pac-Man.");
+            {
+                return BadRequest(
+                    "Debe haber exactamente 2 Pac-Man."
+                );
+            }
+
 
             if (fantasma != 1)
-                return BadRequest("Debe haber exactamente 1 Fantasma.");
+            {
+                return BadRequest(
+                    "Debe haber exactamente 1 Fantasma."
+                );
+            }
+
 
             if (monstruo != 1)
-                return BadRequest("Debe haber exactamente 1 Monstruo.");
+            {
+                return BadRequest(
+                    "Debe haber exactamente 1 Monstruo."
+                );
+            }
+
+
+            /* -----------------------------------------------------
+               Todos listos
+            ----------------------------------------------------- */
 
             bool todosListos =
                 partida.ParticipantesPartida
-                    .All(x => x.EstadoJugador == "Listo");
+                    .All(
+                        x =>
+                            x.EsBot
+                            ||
+                            x.EstadoJugador ==
+                            "Listo"
+                    );
+
 
             if (!todosListos)
-                return BadRequest("Todos deben estar listos.");
+            {
+                return BadRequest(
+                    "Todos los participantes deben estar listos."
+                );
+            }
 
-            partida.EstadoPartida = "Jugando";
 
-            partida.FechaInicio = DateTime.Now;
+            /* -----------------------------------------------------
+               INICIAR
 
-            sala.EstadoSala = "Jugando";
+               Mantenemos el mismo PartidaId.
+            ----------------------------------------------------- */
+
+            partida.EstadoPartida =
+                "Jugando";
+
+            partida.FechaInicio =
+                DateTime.Now;
+
+            partida.FechaFin =
+                null;
+
+            partida.GanadorId =
+                null;
+
+
+            sala.EstadoSala =
+                "Jugando";
+
+            sala.JugadoresActuales =
+                partida.ParticipantesPartida.Count;
+
 
             await _context.SaveChangesAsync();
 
-            return await ObtenerLobby(salaId);
 
+            /* -----------------------------------------------------
+               IMPORTANTE
+
+               Ya NO perdemos PartidaId porque ObtenerLobby
+               ahora también busca EstadoPartida = Jugando.
+            ----------------------------------------------------- */
+
+            return await ObtenerLobby(
+                salaId
+            );
         }
 
-        //==================================================
-        // SALIR DEL LOBBY
-        //==================================================
 
-        [HttpDelete("{salaId}/Salir/{usuarioId}")]
+        /* =========================================================
+           SALIR DEL LOBBY
+        ========================================================= */
+
+        [HttpDelete("{salaId:int}/Salir/{usuarioId:int}")]
         public async Task<ActionResult<LobbyRespuestaDTO>>
-           SalirLobby(
-           int salaId,
-           int usuarioId)
+            SalirLobby(
+                int salaId,
+                int usuarioId
+            )
         {
+            var sala =
+                await _context.Salas
+                    .FirstOrDefaultAsync(
+                        x =>
+                            x.SalaId == salaId
+                    );
 
-            var sala = await _context.Salas
-                .FirstOrDefaultAsync(x => x.SalaId == salaId);
 
             if (sala == null)
-                return NotFound();
+            {
+                return NotFound(
+                    "Sala no encontrada."
+                );
+            }
 
-            var partida = await _context.Partidas
 
-                .Include(x => x.ParticipantesPartida)
+            var partida =
+                await _context.Partidas
 
-                .FirstOrDefaultAsync(x =>
+                    .Include(
+                        x =>
+                            x.ParticipantesPartida
+                    )
 
-                    x.SalaId == salaId &&
-                    (x.EstadoPartida == "Pendiente" ||
-                     x.EstadoPartida == "Jugando"));
+                    .Where(
+                        x =>
+                            x.SalaId == salaId
+                            &&
+                            (
+                                x.EstadoPartida ==
+                                "Pendiente"
+                                ||
+                                x.EstadoPartida ==
+                                "Jugando"
+                                ||
+                                x.EstadoPartida ==
+                                "EnCurso"
+                            )
+                    )
+
+                    .OrderByDescending(
+                        x => x.PartidaId
+                    )
+
+                    .FirstOrDefaultAsync();
+
 
             if (partida == null)
-                return BadRequest();
+            {
+                return BadRequest(
+                    "No existe una partida activa en esta sala."
+                );
+            }
+
+
+            /* -----------------------------------------------------
+               CREADOR
+
+               Si sale el creador antes de iniciar,
+               cerramos la sala completa.
+            ----------------------------------------------------- */
+
+            if (
+                usuarioId ==
+                sala.JugadorCreadorId
+                &&
+                partida.EstadoPartida ==
+                "Pendiente"
+            )
+            {
+                _context.ParticipantesPartida.RemoveRange(
+                    partida.ParticipantesPartida
+                );
+
+
+                sala.JugadoresActuales =
+                    0;
+
+                sala.EstadoSala =
+                    "Cerrada";
+
+                partida.EstadoPartida =
+                    "Cancelada";
+
+                partida.FechaFin =
+                    DateTime.Now;
+
+
+                await _context.SaveChangesAsync();
+
+
+                return Ok(
+                    new LobbyRespuestaDTO
+                    {
+                        SalaId =
+                            sala.SalaId,
+
+                        PartidaId =
+                            partida.PartidaId,
+
+                        CodigoSala =
+                            sala.CodigoSala,
+
+                        JugadorCreadorId =
+                            sala.JugadorCreadorId,
+
+                        EstadoSala =
+                            sala.EstadoSala,
+
+                        EstadoPartida =
+                            partida.EstadoPartida,
+
+                        JugadoresActuales =
+                            0,
+
+                        MaxJugadores =
+                            sala.MaxJugadores,
+
+                        Jugadores =
+                            new List<JugadorLobbyRespuestaDTO>()
+                    }
+                );
+            }
+
+
+            /* -----------------------------------------------------
+               INVITADO
+            ----------------------------------------------------- */
 
             var participante =
                 partida.ParticipantesPartida
-                    .FirstOrDefault(x =>
-                        x.UsuarioId == usuarioId);
+                    .FirstOrDefault(
+                        x =>
+                            x.UsuarioId ==
+                            usuarioId
+                    );
+
 
             if (participante != null)
             {
-                _context.ParticipantesPartida.Remove(participante);
+                _context.ParticipantesPartida.Remove(
+                    participante
+                );
 
-                sala.JugadoresActuales--;
 
-                if (sala.JugadoresActuales < 0)
-                    sala.JugadoresActuales = 0;
+                sala.JugadoresActuales =
+                    Math.Max(
+                        0,
+                        partida.ParticipantesPartida.Count
+                        -
+                        1
+                    );
             }
 
-            /*
-             * Si sale el creador,
-             * cerramos completamente la sala.
-             */
-            if (usuarioId == sala.JugadorCreadorId)
-            {
-
-                _context.ParticipantesPartida.RemoveRange(
-                    partida.ParticipantesPartida);
-
-                sala.JugadoresActuales = 0;
-
-                sala.EstadoSala = "Cerrada";
-
-                partida.EstadoPartida = "Cancelada";
-
-            }
 
             await _context.SaveChangesAsync();
 
-            return Ok();
 
+            return await ObtenerLobby(
+                salaId
+            );
+        }
+
+
+        /* =========================================================
+           CONSTRUIR RESPUESTA DEL LOBBY
+        ========================================================= */
+
+        private static LobbyRespuestaDTO ConstruirRespuesta(
+            Sala sala,
+            Partida partida
+        )
+        {
+            var jugadores =
+                partida.ParticipantesPartida
+
+                    .OrderBy(
+                        x =>
+                            x.ParticipanteId
+                    )
+
+                    .Select(
+                        x =>
+                            new JugadorLobbyRespuestaDTO
+                            {
+                                ParticipanteId =
+                                    x.ParticipanteId,
+
+                                UsuarioId =
+                                    x.UsuarioId,
+
+                                NombreUsuario =
+                                    x.EsBot
+                                        ? "BOT"
+                                        : (
+                                            x.Usuario?.NombreUsuario
+                                            ??
+                                            "Jugador"
+                                        ),
+
+                                RolId =
+                                    x.RolId,
+
+                                NombreRol =
+                                    x.Rol?.NombreRol
+                                    ??
+                                    ObtenerNombreRol(
+                                        x.RolId
+                                    ),
+
+                                EsBot =
+                                    x.EsBot,
+
+                                EstadoJugador =
+                                    x.EstadoJugador,
+
+                                PuntosPartida =
+                                    x.PuntosPartida,
+
+                                EsCreador =
+                                    x.UsuarioId.HasValue
+                                    &&
+                                    x.UsuarioId.Value ==
+                                    sala.JugadorCreadorId
+                            }
+                    )
+
+                    .ToList();
+
+
+            bool todosListos =
+                jugadores.Count > 0
+                &&
+                jugadores.All(
+                    x =>
+                        x.EsBot
+                        ||
+                        x.EstadoJugador ==
+                        "Listo"
+                );
+
+
+            return new LobbyRespuestaDTO
+            {
+                SalaId =
+                    sala.SalaId,
+
+                /* ---------------------------------------------
+                   ESTE VALOR ES FUNDAMENTAL
+                --------------------------------------------- */
+
+                PartidaId =
+                    partida.PartidaId,
+
+                CodigoSala =
+                    sala.CodigoSala,
+
+                JugadorCreadorId =
+                    sala.JugadorCreadorId,
+
+                EstadoSala =
+                    sala.EstadoSala,
+
+                EstadoPartida =
+                    partida.EstadoPartida,
+
+                JugadoresActuales =
+                    jugadores.Count,
+
+                MaxJugadores =
+                    sala.MaxJugadores,
+
+                MapaId =
+                    partida.MapaId,
+
+                NombreMapa =
+                    partida.Mapa?.NombreMapa
+                    ??
+                    string.Empty,
+
+                DificultadId =
+                    partida.DificultadId,
+
+                NombreDificultad =
+                    partida.Dificultad?.NombreDificultad
+                    ??
+                    string.Empty,
+
+                TodosListos =
+                    todosListos,
+
+                Jugadores =
+                    jugadores
+            };
+        }
+
+
+        /* =========================================================
+           OBTENER ROL DISPONIBLE
+        ========================================================= */
+
+        private static int ObtenerRolDisponible(
+            IEnumerable<ParticipantesPartidum> participantes
+        )
+        {
+            if (
+                RolDisponible(
+                    participantes,
+                    1
+                )
+            )
+            {
+                return 1;
+            }
+
+
+            if (
+                RolDisponible(
+                    participantes,
+                    2
+                )
+            )
+            {
+                return 2;
+            }
+
+
+            if (
+                RolDisponible(
+                    participantes,
+                    3
+                )
+            )
+            {
+                return 3;
+            }
+
+
+            return 0;
+        }
+
+
+        /* =========================================================
+           VALIDAR CUPO DEL ROL
+
+           Pac-Man   = 2
+           Fantasma  = 1
+           Monstruo  = 1
+        ========================================================= */
+
+        private static bool RolDisponible(
+            IEnumerable<ParticipantesPartidum> participantes,
+            int rolId
+        )
+        {
+            int cantidad =
+                participantes.Count(
+                    x =>
+                        x.RolId ==
+                        rolId
+                );
+
+
+            return rolId switch
+            {
+                1 =>
+                    cantidad < 2,
+
+                2 =>
+                    cantidad < 1,
+
+                3 =>
+                    cantidad < 1,
+
+                _ =>
+                    false
+            };
+        }
+
+
+        /* =========================================================
+           NOMBRE DE ROL
+        ========================================================= */
+
+        private static string ObtenerNombreRol(
+            int rolId
+        )
+        {
+            return rolId switch
+            {
+                1 =>
+                    "Pac-Man",
+
+                2 =>
+                    "Fantasma",
+
+                3 =>
+                    "Monstruo",
+
+                _ =>
+                    "Personaje"
+            };
         }
     }
 }

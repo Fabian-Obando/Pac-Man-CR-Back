@@ -12,84 +12,271 @@ namespace PacMan.API.Controllers
     {
         private readonly VentasContext _context;
 
-        public ListaEsperasController(VentasContext context)
+
+        public ListaEsperasController(
+            VentasContext context)
         {
             _context = context;
         }
 
+
+        /* =========================================================
+           LISTAR JUGADORES ESPERANDO
+        ========================================================= */
+
         [HttpGet]
-        public async Task<ActionResult<IEnumerable<ListaEsperaRespuestaDTO>>> Listar()
+        public async Task<ActionResult<IEnumerable<ListaEsperaRespuestaDTO>>>
+            Listar()
         {
-            var datos = await _context.ListaEsperas.AsNoTracking().ToListAsync();
-            return Ok(datos.Select(ConvertirRespuesta));
+            var datos =
+                await _context.ListaEsperas
+                    .AsNoTracking()
+                    .Include(x =>
+                        x.Usuario)
+                    .Where(x =>
+                        x.EstadoEspera ==
+                        "Esperando")
+                    .OrderBy(x =>
+                        x.FechaIngreso)
+                    .ToListAsync();
+
+
+            var respuesta =
+                datos.Select(
+                    (x, indice) =>
+                        new ListaEsperaRespuestaDTO
+                        {
+                            EsperaId =
+                                x.EsperaId,
+
+                            UsuarioId =
+                                x.UsuarioId,
+
+                            NombreUsuario =
+                                x.Usuario.NombreUsuario,
+
+                            Nivel =
+                                x.Usuario.Nivel,
+
+                            FechaIngreso =
+                                x.FechaIngreso,
+
+                            EstadoEspera =
+                                x.EstadoEspera,
+
+                            Posicion =
+                                indice + 1
+                        }
+                );
+
+
+            return Ok(respuesta);
         }
 
-        [HttpGet("{id}")] 
-        public async Task<ActionResult<ListaEsperaRespuestaDTO>> Buscar(int id)
+
+        /* =========================================================
+           ESTADO DEL USUARIO
+        ========================================================= */
+
+        [HttpGet("usuario/{usuarioId:int}")]
+        public async Task<ActionResult<ListaEsperaRespuestaDTO>>
+            ObtenerUsuario(
+                int usuarioId)
         {
-            var entidad = await _context.ListaEsperas.FindAsync(id);
+            var entidad =
+                await _context.ListaEsperas
+                    .AsNoTracking()
+                    .Include(x =>
+                        x.Usuario)
+                    .Where(x =>
+                        x.UsuarioId == usuarioId &&
+                        x.EstadoEspera == "Esperando")
+                    .OrderByDescending(x =>
+                        x.FechaIngreso)
+                    .FirstOrDefaultAsync();
+
+
             if (entidad == null)
             {
-                return NotFound("Registro no encontrado.");
-            }
-            return Ok(ConvertirRespuesta(entidad));
-        }
-
-        [HttpPost]
-        public async Task<ActionResult<ListaEsperaRespuestaDTO>> Crear(ListaEsperaCrearDTO request)
-        {
-            var entidad = new ListaEspera
-            {
-                UsuarioId = request.UsuarioId,
-                FechaIngreso = request.FechaIngreso,
-                EstadoEspera = request.EstadoEspera,
-            };
-
-            _context.ListaEsperas.Add(entidad);
-            await _context.SaveChangesAsync();
-
-            return CreatedAtAction(nameof(Buscar), new { id = entidad.EsperaId }, ConvertirRespuesta(entidad));
-        }
-
-        [HttpPut("{id}")] 
-        public async Task<IActionResult> Actualizar(int id, ListaEsperaActualizarDTO request)
-        {
-            var entidad = await _context.ListaEsperas.FindAsync(id);
-            if (entidad == null)
-            {
-                return NotFound("Registro no encontrado.");
+                return NotFound(
+                    "El jugador no está en la lista de espera."
+                );
             }
 
-            entidad.UsuarioId = request.UsuarioId;
-            entidad.FechaIngreso = request.FechaIngreso;
-            entidad.EstadoEspera = request.EstadoEspera;
-            await _context.SaveChangesAsync();
-            return NoContent();
+
+            int posicion =
+                await _context.ListaEsperas
+                    .CountAsync(x =>
+                        x.EstadoEspera ==
+                            "Esperando"
+                        &&
+                        x.FechaIngreso <
+                            entidad.FechaIngreso)
+                + 1;
+
+
+            return Ok(
+                new ListaEsperaRespuestaDTO
+                {
+                    EsperaId =
+                        entidad.EsperaId,
+
+                    UsuarioId =
+                        entidad.UsuarioId,
+
+                    NombreUsuario =
+                        entidad.Usuario.NombreUsuario,
+
+                    Nivel =
+                        entidad.Usuario.Nivel,
+
+                    FechaIngreso =
+                        entidad.FechaIngreso,
+
+                    EstadoEspera =
+                        entidad.EstadoEspera,
+
+                    Posicion =
+                        posicion
+                }
+            );
         }
 
-        [HttpDelete("{id}")] 
-        public async Task<IActionResult> Eliminar(int id)
+
+        /* =========================================================
+           ENTRAR A LA COLA
+        ========================================================= */
+
+        [HttpPost("entrar/{usuarioId:int}")]
+        public async Task<ActionResult<ListaEsperaRespuestaDTO>>
+            Entrar(
+                int usuarioId)
         {
-            var entidad = await _context.ListaEsperas.FindAsync(id);
-            if (entidad == null)
+            var usuario =
+                await _context.Usuarios
+                    .FindAsync(usuarioId);
+
+
+            if (usuario == null)
             {
-                return NotFound("Registro no encontrado.");
+                return NotFound(
+                    "Usuario no encontrado."
+                );
             }
 
-            _context.ListaEsperas.Remove(entidad);
+
+            var existente =
+                await _context.ListaEsperas
+                    .FirstOrDefaultAsync(x =>
+                        x.UsuarioId == usuarioId &&
+                        x.EstadoEspera == "Esperando");
+
+
+            if (existente != null)
+            {
+                return Conflict(
+                    "El usuario ya está en la lista de espera."
+                );
+            }
+
+
+            var entidad =
+                new ListaEspera
+                {
+                    UsuarioId =
+                        usuarioId,
+
+                    FechaIngreso =
+                        DateTime.Now,
+
+                    EstadoEspera =
+                        "Esperando"
+                };
+
+
+            _context.ListaEsperas.Add(
+                entidad
+            );
+
+
             await _context.SaveChangesAsync();
-            return NoContent();
+
+
+            var posicion =
+                await _context.ListaEsperas
+                    .CountAsync(x =>
+                        x.EstadoEspera ==
+                        "Esperando");
+
+
+            return Ok(
+                new ListaEsperaRespuestaDTO
+                {
+                    EsperaId =
+                        entidad.EsperaId,
+
+                    UsuarioId =
+                        entidad.UsuarioId,
+
+                    NombreUsuario =
+                        usuario.NombreUsuario,
+
+                    Nivel =
+                        usuario.Nivel,
+
+                    FechaIngreso =
+                        entidad.FechaIngreso,
+
+                    EstadoEspera =
+                        entidad.EstadoEspera,
+
+                    Posicion =
+                        posicion
+                }
+            );
         }
 
-        private static ListaEsperaRespuestaDTO ConvertirRespuesta(ListaEspera entidad)
+
+        /* =========================================================
+           SALIR DE LA COLA
+        ========================================================= */
+
+        [HttpDelete("usuario/{usuarioId:int}")]
+        public async Task<IActionResult> Salir(
+            int usuarioId)
         {
-            return new ListaEsperaRespuestaDTO
+            var entidades =
+                await _context.ListaEsperas
+                    .Where(x =>
+                        x.UsuarioId == usuarioId &&
+                        x.EstadoEspera ==
+                            "Esperando")
+                    .ToListAsync();
+
+
+            if (entidades.Count == 0)
             {
-                EsperaId = entidad.EsperaId,
-                UsuarioId = entidad.UsuarioId,
-                FechaIngreso = entidad.FechaIngreso,
-                EstadoEspera = entidad.EstadoEspera,
-            };
+                return NotFound(
+                    "El usuario no está en la lista de espera."
+                );
+            }
+
+
+            _context.ListaEsperas.RemoveRange(
+                entidades
+            );
+
+
+            await _context.SaveChangesAsync();
+
+
+            return Ok(
+                new
+                {
+                    mensaje =
+                        "Saliste de la lista de espera."
+                }
+            );
         }
     }
 }

@@ -1,12 +1,18 @@
 {
   "$schema": "https://json.schemastore.org/launchsettings.json",
+
   "profiles": {
     "PacMan.API": {
       "commandName": "Project",
+
       "dotnetRunMessages": true,
+
       "launchBrowser": true,
+
       "launchUrl": "swagger",
-      "applicationUrl": "http://localhost:5148",
+
+      "applicationUrl": "http://0.0.0.0:5148",
+
       "environmentVariables": {
         "ASPNETCORE_ENVIRONMENT": "Development"
       }

@@ -12,87 +12,293 @@ namespace PacMan.API.Controllers
     {
         private readonly VentasContext _context;
 
-        public RankingGlobalsController(VentasContext context)
+
+        public RankingGlobalsController(
+            VentasContext context)
         {
             _context = context;
         }
 
+
+        /* =========================================================
+           RANKING GLOBAL
+
+           Se ordena automáticamente por puntos.
+        ========================================================= */
+
         [HttpGet]
-        public async Task<ActionResult<IEnumerable<RankingGlobalRespuestaDTO>>> Listar()
+        public async Task<ActionResult<IEnumerable<RankingGlobalRespuestaDTO>>>
+            Listar()
         {
-            var datos = await _context.RankingGlobals.AsNoTracking().ToListAsync();
-            return Ok(datos.Select(ConvertirRespuesta));
+            var datos =
+                await _context.RankingGlobals
+                    .AsNoTracking()
+                    .Include(x =>
+                        x.Usuario)
+                    .OrderByDescending(x =>
+                        x.Puntos)
+                    .ThenBy(x =>
+                        x.FechaActualizacion)
+                    .ToListAsync();
+
+
+            var respuesta =
+                datos
+                    .Select(
+                        (entidad, indice) =>
+                            new RankingGlobalRespuestaDTO
+                            {
+                                RankingId =
+                                    entidad.RankingId,
+
+                                UsuarioId =
+                                    entidad.UsuarioId,
+
+                                NombreUsuario =
+                                    entidad.Usuario
+                                        .NombreUsuario,
+
+                                FotoPerfil =
+                                    entidad.Usuario
+                                        .FotoPerfil,
+
+                                Nivel =
+                                    entidad.Usuario
+                                        .Nivel,
+
+                                Puntos =
+                                    entidad.Puntos,
+
+                                /*
+                                 * Calculamos la posición real
+                                 * según los puntos.
+                                 */
+                                PosicionActual =
+                                    indice + 1,
+
+                                FechaActualizacion =
+                                    entidad.FechaActualizacion
+                            }
+                    )
+                    .ToList();
+
+
+            return Ok(respuesta);
         }
 
-        [HttpGet("{id}")] 
-        public async Task<ActionResult<RankingGlobalRespuestaDTO>> Buscar(int id)
+
+        /* =========================================================
+           RANKING DEL USUARIO
+        ========================================================= */
+
+        [HttpGet("usuario/{usuarioId:int}")]
+        public async Task<ActionResult<RankingGlobalRespuestaDTO>>
+            ObtenerUsuario(
+                int usuarioId)
         {
-            var entidad = await _context.RankingGlobals.FindAsync(id);
-            if (entidad == null)
+            var ranking =
+                await _context.RankingGlobals
+                    .AsNoTracking()
+                    .Include(x =>
+                        x.Usuario)
+                    .FirstOrDefaultAsync(x =>
+                        x.UsuarioId == usuarioId);
+
+
+            if (ranking == null)
             {
-                return NotFound("Registro no encontrado.");
+                return NotFound(
+                    "El usuario todavía no posee información en el ranking."
+                );
             }
-            return Ok(ConvertirRespuesta(entidad));
+
+
+            var posicion =
+                await _context.RankingGlobals
+                    .CountAsync(x =>
+                        x.Puntos >
+                        ranking.Puntos)
+                + 1;
+
+
+            return Ok(
+                new RankingGlobalRespuestaDTO
+                {
+                    RankingId =
+                        ranking.RankingId,
+
+                    UsuarioId =
+                        ranking.UsuarioId,
+
+                    NombreUsuario =
+                        ranking.Usuario.NombreUsuario,
+
+                    FotoPerfil =
+                        ranking.Usuario.FotoPerfil,
+
+                    Nivel =
+                        ranking.Usuario.Nivel,
+
+                    Puntos =
+                        ranking.Puntos,
+
+                    PosicionActual =
+                        posicion,
+
+                    FechaActualizacion =
+                        ranking.FechaActualizacion
+                }
+            );
         }
+
+
+        /* =========================================================
+           CREAR
+        ========================================================= */
 
         [HttpPost]
-        public async Task<ActionResult<RankingGlobalRespuestaDTO>> Crear(RankingGlobalCrearDTO request)
+        public async Task<ActionResult<RankingGlobalRespuestaDTO>>
+            Crear(
+                RankingGlobalCrearDTO request)
         {
-            var entidad = new RankingGlobal
+            var existe =
+                await _context.RankingGlobals
+                    .AnyAsync(x =>
+                        x.UsuarioId ==
+                        request.UsuarioId);
+
+
+            if (existe)
             {
-                UsuarioId = request.UsuarioId,
-                Puntos = request.Puntos,
-                PosicionActual = request.PosicionActual,
-                FechaActualizacion = request.FechaActualizacion,
-            };
-
-            _context.RankingGlobals.Add(entidad);
-            await _context.SaveChangesAsync();
-
-            return CreatedAtAction(nameof(Buscar), new { id = entidad.RankingId }, ConvertirRespuesta(entidad));
-        }
-
-        [HttpPut("{id}")] 
-        public async Task<IActionResult> Actualizar(int id, RankingGlobalActualizarDTO request)
-        {
-            var entidad = await _context.RankingGlobals.FindAsync(id);
-            if (entidad == null)
-            {
-                return NotFound("Registro no encontrado.");
+                return Conflict(
+                    "El usuario ya posee un registro de ranking."
+                );
             }
 
-            entidad.UsuarioId = request.UsuarioId;
-            entidad.Puntos = request.Puntos;
-            entidad.PosicionActual = request.PosicionActual;
-            entidad.FechaActualizacion = request.FechaActualizacion;
+
+            var usuario =
+                await _context.Usuarios
+                    .FindAsync(
+                        request.UsuarioId
+                    );
+
+
+            if (usuario == null)
+            {
+                return NotFound(
+                    "Usuario no encontrado."
+                );
+            }
+
+
+            var entidad =
+                new RankingGlobal
+                {
+                    UsuarioId =
+                        request.UsuarioId,
+
+                    Puntos =
+                        Math.Max(
+                            0,
+                            request.Puntos
+                        ),
+
+                    PosicionActual =
+                        null,
+
+                    FechaActualizacion =
+                        DateTime.Now
+                };
+
+
+            _context.RankingGlobals.Add(
+                entidad
+            );
+
+
             await _context.SaveChangesAsync();
+
+
+            return Ok(
+                new
+                {
+                    mensaje =
+                        "Ranking creado correctamente."
+                }
+            );
+        }
+
+
+        /* =========================================================
+           ACTUALIZAR
+        ========================================================= */
+
+        [HttpPut("{id:int}")]
+        public async Task<IActionResult> Actualizar(
+            int id,
+            RankingGlobalActualizarDTO request)
+        {
+            var entidad =
+                await _context.RankingGlobals
+                    .FindAsync(id);
+
+
+            if (entidad == null)
+            {
+                return NotFound(
+                    "Registro no encontrado."
+                );
+            }
+
+
+            entidad.Puntos =
+                Math.Max(
+                    0,
+                    request.Puntos
+                );
+
+
+            entidad.FechaActualizacion =
+                DateTime.Now;
+
+
+            await _context.SaveChangesAsync();
+
+
             return NoContent();
         }
 
-        [HttpDelete("{id}")] 
-        public async Task<IActionResult> Eliminar(int id)
+
+        /* =========================================================
+           ELIMINAR
+        ========================================================= */
+
+        [HttpDelete("{id:int}")]
+        public async Task<IActionResult> Eliminar(
+            int id)
         {
-            var entidad = await _context.RankingGlobals.FindAsync(id);
+            var entidad =
+                await _context.RankingGlobals
+                    .FindAsync(id);
+
+
             if (entidad == null)
             {
-                return NotFound("Registro no encontrado.");
+                return NotFound(
+                    "Registro no encontrado."
+                );
             }
 
-            _context.RankingGlobals.Remove(entidad);
-            await _context.SaveChangesAsync();
-            return NoContent();
-        }
 
-        private static RankingGlobalRespuestaDTO ConvertirRespuesta(RankingGlobal entidad)
-        {
-            return new RankingGlobalRespuestaDTO
-            {
-                RankingId = entidad.RankingId,
-                UsuarioId = entidad.UsuarioId,
-                Puntos = entidad.Puntos,
-                PosicionActual = entidad.PosicionActual,
-                FechaActualizacion = entidad.FechaActualizacion,
-            };
+            _context.RankingGlobals.Remove(
+                entidad
+            );
+
+
+            await _context.SaveChangesAsync();
+
+
+            return NoContent();
         }
     }
 }

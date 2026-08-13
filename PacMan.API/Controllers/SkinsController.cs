@@ -17,11 +17,19 @@ namespace PacMan.API.Controllers
             _context = context;
         }
 
+
+        /* =========================================================
+           OBTENER TODAS LAS SKINS ACTIVAS
+        ========================================================= */
+
         [HttpGet]
         public async Task<ActionResult<IEnumerable<SkinRespuestaDTO>>> ObtenerSkins()
         {
             var skins = await _context.Skins
+                .AsNoTracking()
                 .Where(x => x.Activa)
+                .OrderBy(x => x.TipoPersonaje)
+                .ThenBy(x => x.PrecioOro)
                 .Select(skin => new SkinRespuestaDTO
                 {
                     SkinId = skin.SkinId,
@@ -36,10 +44,17 @@ namespace PacMan.API.Controllers
             return Ok(skins);
         }
 
-        [HttpGet("{id}")]
+
+        /* =========================================================
+           OBTENER UNA SKIN
+        ========================================================= */
+
+        [HttpGet("{id:int}")]
         public async Task<ActionResult<SkinRespuestaDTO>> ObtenerSkin(int id)
         {
-            var skin = await _context.Skins.FindAsync(id);
+            var skin = await _context.Skins
+                .AsNoTracking()
+                .FirstOrDefaultAsync(x => x.SkinId == id);
 
             if (skin == null)
             {
@@ -57,56 +72,183 @@ namespace PacMan.API.Controllers
             });
         }
 
+
+        /* =========================================================
+           COMPRAR SKIN
+
+           IMPORTANTE:
+           El Front NO descuenta oro.
+
+           El backend:
+           1. Verifica usuario.
+           2. Verifica skin.
+           3. Verifica propiedad.
+           4. Verifica oro.
+           5. Descuenta oro.
+           6. Registra la skin.
+           7. Registra la transacción.
+        ========================================================= */
+
         [HttpPost("comprar")]
-        public async Task<IActionResult> ComprarSkin(ComprarSkinDTO request)
+        public async Task<ActionResult<CompraSkinRespuestaDTO>> ComprarSkin(
+            ComprarSkinDTO request)
         {
-            var usuario = await _context.Usuarios.FindAsync(request.UsuarioId);
+            if (request.UsuarioId <= 0 || request.SkinId <= 0)
+            {
+                return BadRequest("Los datos enviados no son válidos.");
+            }
+
+
+            var usuario = await _context.Usuarios
+                .FirstOrDefaultAsync(x =>
+                    x.UsuarioId == request.UsuarioId);
+
             if (usuario == null)
             {
                 return NotFound("Usuario no encontrado.");
             }
 
-            var skin = await _context.Skins.FindAsync(request.SkinId);
-            if (skin == null || !skin.Activa)
+
+            var skin = await _context.Skins
+                .FirstOrDefaultAsync(x =>
+                    x.SkinId == request.SkinId &&
+                    x.Activa);
+
+            if (skin == null)
             {
-                return NotFound("Skin no encontrada o no disponible.");
+                return NotFound(
+                    "Skin no encontrada o no disponible."
+                );
             }
 
-            var yaComprada = await _context.UsuarioSkins.AnyAsync(x =>
-                x.UsuarioId == request.UsuarioId && x.SkinId == request.SkinId);
+
+            var yaComprada =
+                await _context.UsuarioSkins
+                    .AnyAsync(x =>
+                        x.UsuarioId == request.UsuarioId &&
+                        x.SkinId == request.SkinId);
 
             if (yaComprada)
             {
-                return BadRequest("El usuario ya posee esta skin.");
+                return Conflict(
+                    "El usuario ya posee esta skin."
+                );
             }
+
+
+            /*
+             * Las skins gratuitas también pueden asignarse
+             * mediante el sistema de inicialización.
+             */
+            if (skin.PrecioOro <= 0)
+            {
+                return BadRequest(
+                    "Esta skin es gratuita y debe obtenerse automáticamente."
+                );
+            }
+
 
             if (usuario.OroActual < skin.PrecioOro)
             {
-                return BadRequest("Oro insuficiente para comprar esta skin.");
+                return BadRequest(
+                    "Oro insuficiente para comprar esta skin."
+                );
             }
 
-            usuario.OroActual -= skin.PrecioOro;
 
-            _context.UsuarioSkins.Add(new UsuarioSkin
+            /*
+             * Transacción para evitar que se descuente oro
+             * sin registrar correctamente la compra.
+             */
+            await using var transaction =
+                await _context.Database.BeginTransactionAsync();
+
+            try
             {
-                UsuarioId = request.UsuarioId,
-                SkinId = request.SkinId,
-                Equipada = false,
-                FechaObtencion = DateTime.Now
-            });
+                /* -------------------------------------------------
+                   DESCONTAR ORO
+                ------------------------------------------------- */
 
-            _context.TransaccionesOros.Add(new TransaccionesOro
+                usuario.OroActual -= skin.PrecioOro;
+
+
+                /* -------------------------------------------------
+                   REGISTRAR SKIN DEL USUARIO
+                ------------------------------------------------- */
+
+                _context.UsuarioSkins.Add(
+                    new UsuarioSkin
+                    {
+                        UsuarioId = usuario.UsuarioId,
+
+                        SkinId = skin.SkinId,
+
+                        /*
+                         * Comprar no significa equipar.
+                         * El usuario decide después.
+                         */
+                        Equipada = false,
+
+                        FechaObtencion = DateTime.Now
+                    }
+                );
+
+
+                /* -------------------------------------------------
+                   HISTORIAL DE ORO
+                ------------------------------------------------- */
+
+                _context.TransaccionesOros.Add(
+                    new TransaccionesOro
+                    {
+                        UsuarioId = usuario.UsuarioId,
+
+                        Cantidad = -skin.PrecioOro,
+
+                        TipoMovimiento = "Compra Skin",
+
+                        Descripcion =
+                            $"Compra de skin: {skin.NombreSkin}",
+
+                        FechaMovimiento = DateTime.Now
+                    }
+                );
+
+
+                await _context.SaveChangesAsync();
+
+                await transaction.CommitAsync();
+
+
+                return Ok(
+                    new CompraSkinRespuestaDTO
+                    {
+                        Mensaje =
+                            "Skin comprada correctamente.",
+
+                        UsuarioId =
+                            usuario.UsuarioId,
+
+                        SkinId =
+                            skin.SkinId,
+
+                        /*
+                         * Le devolvemos al Front el saldo REAL.
+                         */
+                        OroActual =
+                            usuario.OroActual
+                    }
+                );
+            }
+            catch
             {
-                UsuarioId = request.UsuarioId,
-                Cantidad = -skin.PrecioOro,
-                TipoMovimiento = "Compra Skin",
-                Descripcion = $"Compra de skin: {skin.NombreSkin}",
-                FechaMovimiento = DateTime.Now
-            });
+                await transaction.RollbackAsync();
 
-            await _context.SaveChangesAsync();
-
-            return Ok("Skin comprada correctamente.");
+                return StatusCode(
+                    500,
+                    "No fue posible completar la compra."
+                );
+            }
         }
     }
 }
